@@ -81,6 +81,7 @@ our (
   $REALPATH_DEST_DIR,
   $NO_TEST,
   $NO_BIOPERL,
+  $NO_CHECKSUMS,
   $USE_HTTPS_PROTO,
   $GITHUB_TOKEN,
   $ua,
@@ -183,6 +184,7 @@ GetOptions(
   'NO_HTSLIB|l',
   'NO_TEST',
   'NO_BIOPERL',
+  'NO_CHECKSUMS',
   'USE_HTTPS_PROTO',
   'GITHUBTOKEN|GITHUB_TOKEN=s',
 ) or die("ERROR: Failed to parse arguments");
@@ -232,6 +234,7 @@ $TEST         ||=  $config->{TEST};
 $NO_HTSLIB    ||=  $config->{NO_HTSLIB};
 $NO_TEST      ||=  $config->{NO_TEST};
 $NO_BIOPERL   ||=  $config->{NO_BIOPERL};
+$NO_CHECKSUMS ||=  $config->{NO_CHECKSUMS};
 $USE_HTTPS_PROTO  ||=  $config->{USE_HTTPS_PROTO};
 $GITHUB_TOKEN ||= $config->{GITHUBTOKEN};
 
@@ -1391,24 +1394,35 @@ sub cache() {
           $ftp->get($file_name, $target_file) or download_to_file("$URL_TO_USE/$file_path", $target_file);
         }
 
-        my $checksums = "CHECKSUMS";
-        my $checksums_target_file = "$CACHE_DIR/tmp/$checksums";
-        if ($USE_HTTPS_PROTO) {
-          download_to_file("$URL_TO_USE/$checksums", $checksums_target_file);
-        }
-        else {
-          $ftp->get($checksums, $checksums_target_file) or download_to_file("$URL_TO_USE/$checksums", $checksums_target_file);
-        }
-        if (-e $checksums_target_file) {
+        if (!$NO_CHECKSUMS) {
+          my $checksums = "CHECKSUMS";
+          my $checksums_target_file = "$CACHE_DIR/tmp/$checksums";
+          if ($USE_HTTPS_PROTO) {
+            download_to_file("$URL_TO_USE/$checksums", $checksums_target_file);
+          }
+          else {
+            $ftp->get($checksums, $checksums_target_file) or download_to_file("$URL_TO_USE/$checksums", $checksums_target_file);
+          }
+
+          die("ERROR: Could not download CHECKSUMS file from $URL_TO_USE/$checksums\n")
+            unless (-e $checksums_target_file);
+
           my $sum_download = `sum $target_file`;
-          $sum_download =~ m/([0-9]+)(\s+)([0-9]+)/;
+          die("ERROR: 'sum' command failed for $target_file (is the 'sum' utility installed?)\n")
+            unless ($sum_download =~ m/([0-9]+)(\s+)([0-9]+)/);
           my $checksum_download = $1;
           $checksum_download =~ s/^0*//;
-          my $sum_ftp = `grep $file_name $checksums_target_file`;
+
+          my $quoted_file_name = quotemeta($file_name);
+          my $sum_ftp = `grep $quoted_file_name $checksums_target_file`;
+          die("ERROR: $file_name not found in CHECKSUMS file from $URL_TO_USE\n")
+            unless ($sum_ftp);
           $sum_ftp =~ s/^0*//;
-          if ($sum_download && $sum_ftp) {
-            die("ERROR: checksum for $target_file doesn't match checksum in CHECKSUMS file on FTP site\n") if ($sum_ftp !~ m/^$checksum_download\s+/);
-          }
+
+          die("ERROR: Checksum for $target_file doesn't match CHECKSUMS file on FTP site\n")
+            if ($sum_ftp !~ m/^$checksum_download\s+/);
+
+          print " - checksum verified for $file_name\n" unless $QUIET;
         }
       }
     }
@@ -2113,6 +2127,8 @@ Options
 -p | --PREFER_BIN  Use this if the installer fails with out of memory errors
 -l | --NO_HTSLIB   Do not attempt to install Faidx/htslib
 --NO_BIOPERL       Do not install BioPerl
+--NO_CHECKSUMS     Skip checksum verification of downloaded cache files.
+                   Use this if your mirror does not provide CHECKSUMS files.
 
 -t | --CONVERT     Convert downloaded caches to use tabix for retrieving
                    co-located variants (requires tabix)
